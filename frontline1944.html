@@ -1,0 +1,1035 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>FRONTLINE 1944 — Combined Arms Tug-of-War</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  body { background: #111; color: #e2dfd5; font-family: 'Courier New', Courier, monospace; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  #hud { position: fixed; inset: 0; pointer-events: none; }
+  #sector-bar {
+    position: absolute; top: 14px; left: 50%; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 6px;
+    background: rgba(18, 20, 17, 0.88); border: 2px solid #55594c; padding: 6px 12px;
+  }
+  .sector-node {
+    width: 56px; height: 28px; border: 2px solid #444; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; font-size: 11px; font-weight: bold;
+    position: relative; background: #222;
+  }
+  .sector-node.allies { background: #2a4b6c; border-color: #639ace; color: #fff; }
+  .sector-node.axis { background: #6c2a2a; border-color: #ce6363; color: #fff; }
+  .sector-node.contested { box-shadow: 0 0 10px #f5c542; border-color: #f5c542; }
+  .cap-fill { position: absolute; bottom: 0; left: 0; height: 4px; background: #f5c542; width: 0%; }
+  #frontline-label {
+    position: absolute; top: 54px; left: 50%; transform: translateX(-50%);
+    font-size: 12px; letter-spacing: 1px; color: #d8c89e; text-shadow: 1px 1px 0 #000;
+  }
+  #prompt-banner {
+    position: absolute; top: 62%; left: 50%; transform: translateX(-50%);
+    font-size: 13px; font-weight: bold; color: #f5c542; background: rgba(0,0,0,0.75);
+    padding: 4px 10px; border: 1px solid #f5c542; display: none;
+  }
+  #crosshair {
+    position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    width: 18px; height: 18px;
+  }
+  #crosshair::before, #crosshair::after {
+    content: ''; position: absolute; background: rgba(235, 235, 220, 0.85);
+  }
+  #crosshair::before { top: 8px; left: 0; width: 18px; height: 2px; }
+  #crosshair::after { left: 8px; top: 0; width: 2px; height: 18px; }
+  #hitmarker {
+    position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%) rotate(45deg);
+    width: 14px; height: 14px; opacity: 0;
+  }
+  #hitmarker::before, #hitmarker::after { content: ''; position: absolute; background: #ff3b3b; }
+  #hitmarker::before { top: 6px; left: 0; width: 14px; height: 2px; }
+  #hitmarker::after { left: 6px; top: 0; width: 2px; height: 14px; }
+  #class-bar {
+    position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%);
+    display: flex; gap: 6px; background: rgba(18, 20, 17, 0.88);
+    border: 2px solid #55594c; padding: 6px;
+  }
+  .class-slot { padding: 4px 10px; border: 1px solid #444; font-size: 11px; color: #9ea391; }
+  .class-slot.active { border-color: #f5c542; background: #33382c; color: #fff; font-weight: bold; }
+  #bottom-left {
+    position: absolute; bottom: 20px; left: 20px;
+    background: rgba(18, 20, 17, 0.88); border: 2px solid #55594c; padding: 10px 14px;
+  }
+  #bottom-right {
+    position: absolute; bottom: 20px; right: 20px; text-align: right;
+    background: rgba(18, 20, 17, 0.88); border: 2px solid #55594c; padding: 10px 14px;
+  }
+  .stat-big { font-size: 20px; font-weight: bold; color: #e8e2cc; }
+  .stat-sub { font-size: 11px; color: #9ea391; margin-top: 2px; }
+  #killfeed {
+    position: absolute; top: 82px; right: 20px; display: flex; flex-direction: column; gap: 4px;
+    font-size: 11px; text-align: right;
+  }
+  .kf-item { background: rgba(0,0,0,0.7); padding: 3px 8px; border-right: 3px solid #888; }
+  #overlay {
+    position: fixed; inset: 0; background: rgba(15, 17, 14, 0.92);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; z-index: 10; pointer-events: auto;
+  }
+  #overlay h1 { font-size: 34px; letter-spacing: 3px; color: #d8c89e; margin-bottom: 10px; }
+  #overlay p { max-width: 640px; line-height: 1.5; color: #b5b8aa; margin-bottom: 18px; font-size: 13px; }
+  .btn {
+    padding: 12px 28px; background: #3b4d34; border: 2px solid #7d9672;
+    color: #fff; font-family: inherit; font-size: 16px; font-weight: bold; cursor: pointer;
+  }
+  #damage-flash {
+    position: fixed; inset: 0; background: radial-gradient(circle, transparent 50%, rgba(160, 0, 0, 0.6) 100%);
+    opacity: 0; pointer-events: none; transition: opacity 0.15s;
+  }
+</style>
+</head>
+<body>
+<div id="damage-flash"></div>
+<div id="hud">
+  <div id="sector-bar"></div>
+  <div id="frontline-label">ACTIVE FRONTLINE: SECTOR 3</div>
+  <div id="prompt-banner">PRESS [E] TO ENTER M4 SHERMAN</div>
+  <div id="crosshair"></div>
+  <div id="hitmarker"></div>
+  <div id="killfeed"></div>
+  <div id="bottom-left">
+    <div class="stat-sub" id="role-label">CLASS: RIFLEMAN</div>
+    <div class="stat-big" id="hp-display">100 HP</div>
+    <div class="stat-sub" id="ability-status" style="color:#8ecae6;">[G] GARRISON: READY</div>
+    <div class="stat-sub" id="arty-status" style="color:#f5c542;">[B] ARTILLERY: READY</div>
+  </div>
+  <div id="class-bar">
+    <div class="class-slot active" id="c-0">[1] RIFLEMAN</div>
+    <div class="class-slot" id="c-1">[2] ASSAULT</div>
+    <div class="class-slot" id="c-2">[3] SUPPORT</div>
+    <div class="class-slot" id="c-3">[4] ANTI-TANK</div>
+  </div>
+  <div id="bottom-right">
+    <div class="stat-sub" id="weapon-name">M1903 SPRINGFIELD</div>
+    <div class="stat-big" id="ammo-display">5 / ∞</div>
+    <div class="stat-sub" id="score-display">ALLIES 2 — 2 AXIS</div>
+  </div>
+</div>
+
+<div id="overlay">
+  <h1>FRONTLINE 1944: COMBINED ARMS</h1>
+  <p>
+    <strong>TUG-OF-WAR CONQUEST + ARMOR + ARTILLERY</strong><br><br>
+    <strong>[1-4]</strong> Switch Class &nbsp;|&nbsp; <strong>[E]</strong> Enter/Exit M4 Sherman Tank<br>
+    <strong>[G]</strong> Build Forward Garrison (Rifleman) &nbsp;|&nbsp; <strong>[B]</strong> Call Artillery Strike<br>
+    <strong>[F]</strong> Toggle Bazooka (Anti-Tank) &nbsp;|&nbsp; <strong>[RMB]</strong> Iron Sights &nbsp;|&nbsp; <strong>[R]</strong> Reload
+  </p>
+  <button class="btn" id="start-btn">CLICK TO DEPLOY</button>
+</div>
+
+<script src="https://cloudflare.com"></script>
+<script>
+function makeRetroTexture(baseHex, noiseAmt, gridLines = false) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128; canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = baseHex;
+  ctx.fillRect(0, 0, 128, 128);
+  const imgData = ctx.getImageData(0, 0, 128, 128);
+  for (let i = 0; i < imgData.data.length; i += 4) {
+    const n = (Math.random() - 0.5) * noiseAmt;
+    imgData.data[i] = Math.min(255, Math.max(0, imgData.data[i] + n));
+    imgData.data[i+1] = Math.min(255, Math.max(0, imgData.data[i+1] + n));
+    imgData.data[i+2] = Math.min(255, Math.max(0, imgData.data[i+2] + n));
+  }
+  ctx.putImageData(imgData, 0, 0);
+  if (gridLines) {
+    ctx.strokeStyle = 'rgba(0,0,0,0.28)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(0, 0, 128, 128);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.LinearMipMapLinearFilter;
+  return tex;
+}
+
+const texGround = makeRetroTexture('#4b5338', 45); texGround.repeat.set(45, 130);
+const texDirtRoad = makeRetroTexture('#594d3c', 40); texDirtRoad.repeat.set(4, 130);
+const texBrick = makeRetroTexture('#6e473b', 50, true);
+const texConcrete = makeRetroTexture('#7a7d74', 35, true);
+const texSandbag = makeRetroTexture('#8c7f63', 45, true);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x6e786c);
+scene.fog = new THREE.FogExp2(0x6e786c, 0.008);
+
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 280);
+const renderer = new THREE.WebGLRenderer({ antialias: false });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(0xc9d4c5, 0x3d382c, 0.85));
+const dirLight = new THREE.DirectionalLight(0xfff1d6, 0.9);
+dirLight.position.set(60, 100, 40);
+scene.add(dirLight);
+
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(180, 500), new THREE.MeshLambertMaterial({ map: texGround }));
+ground.rotation.x = -Math.PI / 2;
+scene.add(ground);
+
+const road = new THREE.Mesh(new THREE.PlaneGeometry(16, 500), new THREE.MeshLambertMaterial({ map: texDirtRoad }));
+road.rotation.x = -Math.PI / 2; road.position.y = 0.03;
+scene.add(road);
+
+const sectors = [
+  { id: 1, name: 'SEC 1: FARM',    z: 140,  owner: 'allies', progress: 100 },
+  { id: 2, name: 'SEC 2: ORCHARD', z: 70,   owner: 'allies', progress: 100 },
+  { id: 3, name: 'SEC 3: TOWN',    z: 0,    owner: 'neutral', progress: 0 },
+  { id: 4, name: 'SEC 4: CHURCH',  z: -70,  owner: 'axis',   progress: 100 },
+  { id: 5, name: 'SEC 5: BUNKER',  z: -140, owner: 'axis',   progress: 100 }
+];
+const CAP_RADIUS = 23;
+const obstacles = [];
+
+function addBox(x, y, z, w, h, d, mat) {
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  mesh.position.set(x, y, z);
+  scene.add(mesh);
+  obstacles.push({ mesh, minX: x - w/2, maxX: x + w/2, minZ: z - d/2, maxZ: z + d/2 });
+  return mesh;
+}
+
+const matBrick = new THREE.MeshLambertMaterial({ map: texBrick });
+const matConc = new THREE.MeshLambertMaterial({ map: texConcrete });
+const matSand = new THREE.MeshLambertMaterial({ map: texSandbag });
+
+sectors.forEach(sec => {
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(CAP_RADIUS - 0.5, CAP_RADIUS, 32),
+    new THREE.MeshBasicMaterial({ color: 0xf5c542, side: THREE.DoubleSide })
+  );
+  ring.rotation.x = -Math.PI / 2; ring.position.set(0, 0.08, sec.z);
+  scene.add(ring);
+
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 9), matConc);
+  pole.position.set(0, 4.5, sec.z);
+  scene.add(pole);
+
+  const flag = new THREE.Mesh(
+    new THREE.PlaneGeometry(3.2, 2),
+    new THREE.MeshLambertMaterial({ color: 0xcccccc, side: THREE.DoubleSide })
+  );
+  flag.position.set(1.6, 7.5, sec.z);
+  scene.add(flag);
+  sec.flagMesh = flag;
+
+  addBox(-19, 2.5, sec.z + 6, 8, 5, 10, matBrick);
+  addBox(20, 2.5, sec.z - 5, 9, 5, 8, matConc);
+  addBox(-7, 0.7, sec.z + 15, 5, 1.4, 1.5, matSand);
+  addBox(7, 0.7, sec.z - 15, 5, 1.4, 1.5, matSand);
+});
+
+for (let z = -180; z <= 180; z += 35) {
+  if (Math.abs(z % 70) < 10) continue;
+  addBox(-13, 0.8, z, 4.5, 1.6, 1.4, matSand);
+  addBox(13, 0.8, z + 8, 4.5, 1.6, 1.4, matSand);
+  addBox(-32, 3, z - 4, 7, 6, 7, matBrick);
+  addBox(32, 3, z + 4, 7, 6, 7, matBrick);
+}
+
+const CLASSES = [
+  { name: 'RIFLEMAN',  weapon: 'M1903 SPRINGFIELD', mag: 5,  rate: 0.65, auto: false, dmg: 70,  spread: 0.002, reload: 1.1, isRocket: false },
+  { name: 'ASSAULT',   weapon: 'M1A1 THOMPSON',     mag: 30, rate: 0.10, auto: true,  dmg: 28,  spread: 0.028, reload: 1.3, isRocket: false },
+  { name: 'SUPPORT',   weapon: 'M1918A2 BAR',       mag: 20, rate: 0.14, auto: true,  dmg: 42,  spread: 0.015, reload: 1.5, isRocket: false },
+  { name: 'ANTI-TANK', weapon: 'M1 GARAND',         mag: 8,  rate: 0.24, auto: false, dmg: 52,  spread: 0.008, reload: 1.1, isRocket: false }
+];
+const ROCKET_SPEC = { weapon: 'M1A1 BAZOOKA', mag: 1, rate: 1.0, auto: false, dmg: 260, spread: 0.005, reload: 2.0, isRocket: true };
+
+const gunGroup = new THREE.Group();
+const woodMat = new THREE.MeshLambertMaterial({ color: 0x5c3a21 });
+const steelMat = new THREE.MeshLambertMaterial({ color: 0x2b2d2f });
+const oliveMat = new THREE.MeshLambertMaterial({ color: 0x3f4d36 });
+
+const stock = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.12, 0.65), woodMat);
+stock.position.set(0, -0.04, 0.1);
+const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.02, 0.85, 8), steelMat);
+barrel.rotation.x = Math.PI / 2; barrel.position.set(0, 0.02, -0.35);
+const frontSight = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.03, 0.02), steelMat);
+frontSight.position.set(0, 0.045, -0.72);
+gunGroup.add(stock, barrel, frontSight);
+gunGroup.position.set(0.24, -0.22, -0.45);
+camera.add(gunGroup);
+scene.add(camera);
+
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+function playSound(type) {
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.connect(gain); gain.connect(audioCtx.destination);
+  const now = audioCtx.currentTime;
+  if (type === 'shoot') {
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(165, now);
+    osc.frequency.exponentialRampToValueAtTime(32, now + 0.14);
+    gain.gain.setValueAtTime(0.28, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    osc.start(now); osc.stop(now + 0.14);
+  } else if (type === 'explosion') {
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(95, now);
+    osc.frequency.exponentialRampToValueAtTime(18, now + 0.55);
+    gain.gain.setValueAtTime(0.55, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
+    osc.start(now); osc.stop(now + 0.55);
+  } else if (type === 'hit') {
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(920, now);
+    gain.gain.setValueAtTime(0.2, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+    osc.start(now); osc.stop(now + 0.06);
+  } else if (type === 'reload') {
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(320, now);
+    osc.frequency.setValueAtTime(480, now + 0.1);
+    gain.gain.setValueAtTime(0.12, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+    osc.start(now); osc.stop(now + 0.2);
+  }
+}
+
+const player = {
+  pos: new THREE.Vector3(0, 1.7, 195), vel: new THREE.Vector3(),
+  yaw: 0, pitch: 0, hp: 100, classIdx: 0, usingBazooka: false,
+  ammo: 5, reloading: false, ads: false, mouseDown: false,
+  fireCooldown: 0, garrisonCooldown: 0, artyCooldown: 0,
+  inTank: null, onGround: true
+};
+
+function selectClass(idx) {
+  player.classIdx = idx;
+  player.usingBazooka = false;
+  player.reloading = false;
+  player.ammo = CLASSES[idx].mag;
+  document.querySelectorAll('.class-slot').forEach((el, i) => el.classList.toggle('active', i === idx));
+  updateGunAppearance();
+  addKillfeed(`SWITCHED CLASS: ${CLASSES[idx].name}`, '#d8c89e');
+}
+
+function updateGunAppearance() {
+  if (player.usingBazooka) {
+    stock.visible = false;
+    barrel.scale.set(2.8, 1.3, 2.8);
+    barrel.material = oliveMat;
+  } else {
+    stock.visible = true;
+    barrel.scale.set(1, 1, 1);
+    barrel.material = steelMat;
+  }
+}
+
+function getCurrentWeaponSpec() {
+  if (player.inTank) return { weapon: '75MM M3 CANNON (HE)', mag: 99, rate: 2.2, auto: false, dmg: 350, spread: 0, reload: 0, isRocket: true };
+  if (player.classIdx === 3 && player.usingBazooka) return ROCKET_SPEC;
+  return CLASSES[player.classIdx];
+}
+
+const garrisons = [
+  { id: 'ALLIED HQ', team: 'allies', pos: new THREE.Vector3(0, 0, 195), hp: 99999, permanent: true, mesh: null },
+  { id: 'AXIS HQ',   team: 'axis',   pos: new THREE.Vector3(0, 0, -195), hp: 99999, permanent: true, mesh: null }
+];
+
+function createGarrisonMesh(team, pos) {
+  const group = new THREE.Group();
+  const table = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.1, 1.3), woodMat);
+  table.position.y = 0.55;
+  const radio = new THREE.Mesh(
+    new THREE.BoxGeometry(0.9, 0.7, 0.7),
+    new THREE.MeshLambertMaterial({ color: team === 'allies' ? 0x3b6e9c : 0x9c3b3b })
+  );
+  radio.position.y = 1.45;
+  const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 2.5), steelMat);
+  antenna.position.set(0.3, 2.5, 0);
+  group.add(table, radio, antenna);
+  group.position.copy(pos);
+  scene.add(group);
+  return group;
+}
+
+function deployGarrison(team, pos, label) {
+  for (let i = garrisons.length - 1; i >= 0; i--) {
+    if (garrisons[i].team === team && !garrisons[i].permanent) {
+      scene.remove(garrisons[i].mesh);
+      garrisons.splice(i, 1);
+    }
+  }
+  const mesh = createGarrisonMesh(team, pos);
+  garrisons.push({ id: label, team, pos: pos.clone(), hp: 160, permanent: false, mesh });
+}
+
+deployGarrison('allies', new THREE.Vector3(-12, 0, 95), 'ALLIED GARRISON');
+deployGarrison('axis', new THREE.Vector3(12, 0, -95), 'AXIS GARRISON');
+
+function buildPlayerGarrison() {
+  if (player.classIdx !== 0) {
+    addKillfeed('ONLY RIFLEMAN [1] CAN BUILD GARRISONS', '#f5c542');
+    return;
+  }
+  if (player.garrisonCooldown > 0) return;
+  deployGarrison('allies', new THREE.Vector3(player.pos.x, 0, player.pos.z), 'ALLIED GARRISON');
+  player.garrisonCooldown = 25;
+  addKillfeed('ALLIED FORWARD GARRISON CONSTRUCTED', '#639ace');
+}
+
+const tanks = [];
+function createTank(team, x, z) {
+  const group = new THREE.Group();
+  const hullMat = new THREE.MeshLambertMaterial({ color: team === 'allies' ? 0x46593c : 0x5c5b55 });
+  const darkMat = new THREE.MeshLambertMaterial({ color: 0x222222 });
+
+  const hull = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.3, 5.6), hullMat);
+  hull.position.y = 0.9;
+  const trackL = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.9, 5.8), darkMat);
+  trackL.position.set(-1.7, 0.45, 0);
+  const trackR = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.9, 5.8), darkMat);
+  trackR.position.set(1.7, 0.45, 0);
+
+  const turret = new THREE.Group();
+  turret.position.set(0, 1.85, -0.2);
+  const turretBox = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.95, 2.5), hullMat);
+  const cannon = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 3.6, 8), hullMat);
+  cannon.rotation.x = Math.PI / 2;
+  cannon.position.set(0, 0, -2.4);
+  turret.add(turretBox, cannon);
+
+  group.add(hull, trackL, trackR, turret);
+  group.position.set(x, 0, z);
+  if (team === 'axis') group.rotation.y = Math.PI;
+  scene.add(group);
+
+  const tank = {
+    team, group, hull, turret, cannon,
+    hp: 450, maxHp: 450, alive: true, respawnTimer: 0, fireCooldown: 2,
+    spawnPos: new THREE.Vector3(x, 0, z)
+  };
+  tanks.push(tank);
+  return tank;
+}
+
+const alliedTank = createTank('allies', -6, 165);
+const axisTank = createTank('axis', 6, -155);
+
+const explosions = [];
+const projectiles = [];
+
+function spawnExplosion(pos, radius, maxDmg, sourceTeam, label) {
+  playSound('explosion');
+  const sphere = new THREE.Mesh(
+    new THREE.SphereGeometry(1, 12, 12),
+    new THREE.MeshBasicMaterial({ color: 0xff8c24, transparent: true, opacity: 0.85 })
+  );
+  sphere.position.copy(pos);
+  scene.add(sphere);
+  explosions.push({ mesh: sphere, life: 0.35, maxRadius: radius });
+
+  bots.forEach(b => {
+    if (!b.alive) return;
+    const d = b.group.position.distanceTo(pos);
+    if (d <= radius) {
+      b.hp -= maxDmg * (1 - d / radius);
+      if (b.hp <= 0) {
+        b.alive = false; b.group.visible = false; b.respawnTimer = 6;
+        if (sourceTeam === 'allies' && b.team === 'axis') addKillfeed(`YOU [${label}] ${b.id}`, '#8ecae6');
+      }
+    }
+  });
+
+  tanks.forEach(t => {
+    if (!t.alive) return;
+    const d = t.group.position.distanceTo(pos);
+    if (d <= radius + 2) {
+      t.hp -= maxDmg * 0.95;
+      if (sourceTeam === 'allies' && t.team === 'axis') showHitmarker();
+      if (t.hp <= 0) {
+        t.alive = false; t.group.visible = false; t.respawnTimer = 18;
+        if (player.inTank === t) exitTank();
+        addKillfeed(`${t.team.toUpperCase()} TANK DESTROYED [${label}]!`, '#f5c542');
+      }
+    }
+  });
+
+  for (let i = garrisons.length - 1; i >= 0; i--) {
+    const g = garrisons[i];
+    if (g.permanent) continue;
+    const d = g.pos.distanceTo(pos);
+    if (d <= radius + 1.5) {
+      g.hp -= maxDmg;
+      if (sourceTeam === 'allies' && g.team === 'axis') showHitmarker();
+      if (g.hp <= 0) {
+        scene.remove(g.mesh);
+        addKillfeed(`${g.id} DESTROYED!`, '#f5c542');
+        garrisons.splice(i, 1);
+      }
+    }
+  }
+
+  const dPlayer = player.pos.distanceTo(pos);
+  if (dPlayer <= radius) {
+    const dmg = (maxDmg * 0.6) * (1 - dPlayer / radius);
+    if (player.inTank) player.inTank.hp -= dmg;
+    else {
+      player.hp -= dmg;
+      if (player.hp <= 0) respawnPlayer();
+    }
+  }
+}
+
+function callArtilleryStrike() {
+  if (player.artyCooldown > 0) return;
+  raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+  const hits = raycaster.intersectObject(ground);
+  if (hits.length === 0) return;
+  const target = hits[0].point.clone();
+  player.artyCooldown = 35;
+  addKillfeed('ARTILLERY BARRAGE INBOUND ON TARGET!', '#f5c542');
+  for (let i = 0; i < 6; i++) {
+    setTimeout(() => {
+      const offset = new THREE.Vector3((Math.random()-0.5)*18, 0, (Math.random()-0.5)*18);
+      spawnExplosion(target.clone().add(offset), 11, 160, 'allies', 'ARTILLERY');
+    }, 1400 + i * 450);
+  }
+}
+
+const bots = [];
+const allyUniform = new THREE.MeshLambertMaterial({ color: 0x4b5d44 });
+const axisUniform = new THREE.MeshLambertMaterial({ color: 0x525659 });
+const helmetAlly = new THREE.MeshLambertMaterial({ color: 0x3a4734 });
+const helmetAxis = new THREE.MeshLambertMaterial({ color: 0x2c2f30 });
+
+function spawnBot(team, id) {
+  const group = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.65, 1.25, 0.4), team === 'allies' ? allyUniform : axisUniform);
+  body.position.y = 0.85;
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 0.42), team === 'allies' ? helmetAlly : helmetAxis);
+  head.position.y = 1.72;
+  group.add(body, head);
+  const bot = {
+    id, team, group, body, head, hp: 100, alive: true, respawnTimer: 0,
+    shootCooldown: Math.random() * 2, strafeOffset: (Math.random() - 0.5) * 48
+  };
+  respawnBot(bot);
+  scene.add(group);
+  bots.push(bot);
+}
+
+function respawnBot(bot) {
+  let bestZ = bot.team === 'allies' ? 195 : -195;
+  let bestX = (Math.random() - 0.5) * 20;
+  garrisons.forEach(g => {
+    if (g.team === bot.team) {
+      if (bot.team === 'allies' && g.pos.z < bestZ) { bestZ = g.pos.z + 4; bestX = g.pos.x + (Math.random()-0.5)*8; }
+      if (bot.team === 'axis' && g.pos.z > bestZ) { bestZ = g.pos.z - 4; bestX = g.pos.x + (Math.random()-0.5)*8; }
+    }
+  });
+  bot.group.position.set(bestX, 0, bestZ);
+  bot.hp = 100; bot.alive = true; bot.group.visible = true;
+}
+
+for (let i = 0; i < 10; i++) spawnBot('allies', `US-${i+1}`);
+for (let i = 0; i < 12; i++) spawnBot('axis', `DE-${i+1}`);
+
+const tracers = [];
+function spawnTracer(start, end, color = 0xffe484) {
+  const line = new THREE.Line(
+    new THREE.BufferGeometry().setFromPoints([start, end]),
+    new THREE.LineBasicMaterial({ color })
+  );
+  scene.add(line);
+  tracers.push({ line, life: 0.08 });
+}
+
+const keys = {};
+let isLocked = false;
+const raycaster = new THREE.Raycaster();
+
+document.getElementById('start-btn').addEventListener('click', () => renderer.domElement.requestPointerLock());
+document.addEventListener('pointerlockchange', () => {
+  isLocked = document.pointerLockElement === renderer.domElement;
+  document.getElementById('overlay').style.display = isLocked ? 'none' : 'flex';
+});
+
+document.addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (!isLocked) return;
+  if (e.code === 'Digit1') selectClass(0);
+  if (e.code === 'Digit2') selectClass(1);
+  if (e.code === 'Digit3') selectClass(2);
+  if (e.code === 'Digit4') selectClass(3);
+  if (e.code === 'KeyF' && player.classIdx === 3 && !player.inTank) {
+    player.usingBazooka = !player.usingBazooka;
+    player.ammo = getCurrentWeaponSpec().mag;
+    updateGunAppearance();
+  }
+  if (e.code === 'KeyR' && !player.reloading && !player.inTank) reloadWeapon();
+  if (e.code === 'KeyG' && !player.inTank) buildPlayerGarrison();
+  if (e.code === 'KeyB') callArtilleryStrike();
+  if (e.code === 'KeyE') toggleTank();
+});
+document.addEventListener('keyup', e => keys[e.code] = false);
+
+document.addEventListener('mousemove', e => {
+  if (!isLocked) return;
+  const sens = player.ads ? 0.0011 : 0.0022;
+  player.yaw -= e.movementX * sens;
+  player.pitch = Math.max(-1.35, Math.min(1.35, player.pitch - e.movementY * sens));
+});
+
+document.addEventListener('mousedown', e => {
+  if (!isLocked) return;
+  if (e.button === 0) { player.mouseDown = true; fireWeapon(); }
+  if (e.button === 2) player.ads = true;
+});
+document.addEventListener('mouseup', e => {
+  if (e.button === 0) player.mouseDown = false;
+  if (e.button === 2) player.ads = false;
+});
+document.addEventListener('contextmenu', e => e.preventDefault());
+
+function toggleTank() {
+  if (player.inTank) exitTank();
+  else if (alliedTank.alive && player.pos.distanceTo(alliedTank.group.position) < 6) {
+    player.inTank = alliedTank;
+    gunGroup.visible = false;
+    addKillfeed('CREWING M4 SHERMAN TANK', '#8ecae6');
+  }
+}
+
+function exitTank() {
+  if (!player.inTank) return;
+  player.pos.copy(player.inTank.group.position).add(new THREE.Vector3(-3, 1.7, 0));
+  player.inTank = null;
+  gunGroup.visible = true;
+}
+
+function reloadWeapon() {
+  const spec = getCurrentWeaponSpec();
+  if (player.ammo >= spec.mag) return;
+  player.reloading = true;
+  playSound('reload');
+  setTimeout(() => { player.ammo = spec.mag; player.reloading = false; }, spec.reload * 1000);
+}
+
+function fireWeapon() {
+  if (player.reloading || player.fireCooldown > 0) return;
+  const spec = getCurrentWeaponSpec();
+  if (!player.inTank && player.ammo <= 0) { reloadWeapon(); return; }
+
+  if (!player.inTank) player.ammo--;
+  player.fireCooldown = spec.rate;
+
+  const spreadX = (Math.random() - 0.5) * spec.spread;
+  const spreadY = (Math.random() - 0.5) * spec.spread;
+  raycaster.setFromCamera(new THREE.Vector2(spreadX, spreadY), camera);
+
+  const muzzlePos = new THREE.Vector3();
+  if (player.inTank) player.inTank.cannon.getWorldPosition(muzzlePos);
+  else {
+    frontSight.getWorldPosition(muzzlePos);
+    gunGroup.position.z += 0.1;
+    player.pitch += 0.012;
+  }
+
+  if (spec.isRocket) {
+    playSound('shoot');
+    const projMesh = new THREE.Mesh(new THREE.SphereGeometry(0.18), new THREE.MeshBasicMaterial({ color: 0xffaa00 }));
+    projMesh.position.copy(muzzlePos);
+    scene.add(projMesh);
+    projectiles.push({
+      mesh: projMesh, vel: raycaster.ray.direction.clone().multiplyScalar(85),
+      team: 'allies', dmg: spec.dmg, label: player.inTank ? '75MM HE' : 'BAZOOKA', life: 3
+    });
+    return;
+  }
+
+  playSound('shoot');
+  let hitPoint = raycaster.ray.origin.clone().add(raycaster.ray.direction.clone().multiplyScalar(180));
+
+  const wallHits = raycaster.intersectObjects(obstacles.map(o => o.mesh));
+  let maxDist = wallHits.length > 0 ? wallHits[0].distance : 180;
+  if (wallHits.length > 0) hitPoint = wallHits[0].point;
+
+  const garrisonMeshes = [];
+  garrisons.forEach(g => { if (!g.permanent && g.team === 'axis') garrisonMeshes.push(...g.mesh.children); });
+  const gHits = raycaster.intersectObjects(garrisonMeshes);
+  if (gHits.length > 0 && gHits[0].distance < maxDist) {
+    maxDist = gHits[0].distance;
+    hitPoint = gHits[0].point;
+    const hitG = garrisons.find(g => g.mesh && g.mesh.children.includes(gHits[0].object));
+    if (hitG) {
+      hitG.hp -= spec.dmg * 0.6;
+      showHitmarker(); playSound('hit');
+      if (hitG.hp <= 0) {
+        scene.remove(hitG.mesh);
+        addKillfeed('AXIS FORWARD GARRISON DESTROYED!', '#f5c542');
+        garrisons.splice(garrisons.indexOf(hitG), 1);
+      }
+    }
+  }
+
+  const enemyMeshes = [];
+  bots.forEach(b => { if (b.alive && b.team === 'axis') enemyMeshes.push(b.body, b.head); });
+  const hits = raycaster.intersectObjects(enemyMeshes);
+  if (hits.length > 0 && hits[0].distance < maxDist) {
+    hitPoint = hits[0].point;
+    const hitMesh = hits[0].object;
+    const bot = bots.find(b => b.body === hitMesh || b.head === hitMesh);
+    if (bot) {
+      const isHead = (hitMesh === bot.head);
+      bot.hp -= isHead ? spec.dmg * 1.8 : spec.dmg;
+      showHitmarker(); playSound('hit');
+      if (bot.hp <= 0) {
+        bot.alive = false; bot.group.visible = false; bot.respawnTimer = 6;
+        addKillfeed(`YOU [${spec.weapon}] ${bot.id}`, '#8ecae6');
+      }
+    }
+  }
+
+  spawnTracer(muzzlePos, hitPoint);
+}
+
+function showHitmarker() {
+  const hm = document.getElementById('hitmarker');
+  hm.style.opacity = 1;
+  setTimeout(() => hm.style.opacity = 0, 110);
+}
+
+function addKillfeed(text, color) {
+  const kf = document.getElementById('killfeed');
+  const div = document.createElement('div');
+  div.className = 'kf-item';
+  div.style.borderRightColor = color;
+  div.textContent = text;
+  kf.prepend(div);
+  if (kf.children.length > 5) kf.lastChild.remove();
+  setTimeout(() => div.remove(), 4500);
+}
+
+function respawnPlayer() {
+  exitTank();
+  let bestSpawn = new THREE.Vector3(0, 1.7, 195);
+  garrisons.forEach(g => {
+    if (g.team === 'allies' && g.pos.z < bestSpawn.z) {
+      bestSpawn.set(g.pos.x + (Math.random()-0.5)*4, 1.7, g.pos.z + 3);
+    }
+  });
+  player.pos.copy(bestSpawn);
+  player.hp = 100;
+  player.ammo = getCurrentWeaponSpec().mag;
+  addKillfeed('REDEPLOYED AT FORWARD GARRISON', '#a3b18a');
+}
+
+function getActiveFrontlineIndex() {
+  for (let i = 0; i < sectors.length; i++) {
+    if (sectors[i].owner !== 'allies') return i;
+  }
+  return sectors.length - 1;
+}
+
+function updateTugOfWar(dt) {
+  const activeIdx = getActiveFrontlineIndex();
+  const activeSec = sectors[activeIdx];
+  document.getElementById('frontline-label').textContent = `ACTIVE FRONTLINE: ${activeSec.name}`;
+
+  let alliesInZone = 0, axisInZone = 0;
+  const pPos = player.inTank ? player.inTank.group.position : player.pos;
+  if (Math.hypot(pPos.x, pPos.z - activeSec.z) <= CAP_RADIUS) alliesInZone += 2;
+
+  bots.forEach(b => {
+    if (!b.alive) return;
+    if (Math.hypot(b.group.position.x, b.group.position.z - activeSec.z) <= CAP_RADIUS) {
+      if (b.team === 'allies') alliesInZone++; else axisInZone++;
+    }
+  });
+
+  const diff = alliesInZone - axisInZone;
+  if (diff > 0) {
+    if (activeSec.owner === 'axis') {
+      activeSec.progress -= diff * 6.5 * dt;
+      if (activeSec.progress <= 0) { activeSec.owner = 'neutral'; activeSec.progress = 0; }
+    } else {
+      activeSec.progress += diff * 6.5 * dt;
+      if (activeSec.progress >= 100) {
+        activeSec.progress = 100; activeSec.owner = 'allies';
+        addKillfeed(`ALLIES CAPTURED ${activeSec.name}!`, '#639ace');
+        if (activeIdx + 1 < sectors.length) {
+          deployGarrison('axis', new THREE.Vector3((Math.random()-0.5)*20, 0, sectors[activeIdx+1].z - 18), 'AXIS GARRISON');
+        }
+      }
+    }
+  } else if (diff < 0 && (activeSec.owner === 'allies' || activeSec.owner === 'neutral')) {
+    activeSec.progress -= Math.abs(diff) * 5.5 * dt;
+    if (activeSec.progress <= 0) {
+      activeSec.owner = 'axis'; activeSec.progress = 100;
+      addKillfeed(`AXIS CAPTURED ${activeSec.name}!`, '#ce6363');
+    }
+  }
+
+  const bar = document.getElementById('sector-bar');
+  bar.innerHTML = '';
+  let allyCount = 0, axisCount = 0;
+
+  sectors.forEach((sec, idx) => {
+    if (sec.owner === 'allies') { allyCount++; sec.flagMesh.material.color.setHex(0x3b78b5); }
+    else if (sec.owner === 'axis') { axisCount++; sec.flagMesh.material.color.setHex(0xb53b3b); }
+    else { sec.flagMesh.material.color.setHex(0xd9d9d9); }
+
+    const node = document.createElement('div');
+    node.className = `sector-node ${sec.owner} ${idx === activeIdx ? 'contested' : ''}`;
+    node.innerHTML = `S${sec.id}<div class="cap-fill" style="width:${sec.progress}%"></div>`;
+    bar.appendChild(node);
+  });
+
+  document.getElementById('score-display').textContent = `ALLIES ${allyCount} — ${axisCount} AXIS`;
+
+  if (allyCount === 5) {
+    document.exitPointerLock();
+    document.getElementById('overlay').innerHTML = `
+      <h1>VICTORY — ALL SECTORS CAPTURED</h1>
+      <p>Allied combined arms broke the Axis defensive line.</p>
+      <button class="btn" onclick="location.reload()">PLAY AGAIN</button>
+    `;
+  }
+}
+
+function updateTanksAndProjectiles(dt) {
+  const activeSec = sectors[getActiveFrontlineIndex()];
+  tanks.forEach(t => {
+    if (!t.alive) {
+      t.respawnTimer -= dt;
+      if (t.respawnTimer <= 0) {
+        t.alive = true; t.hp = t.maxHp; t.group.visible = true;
+        t.group.position.copy(t.spawnPos);
+      }
+      return;
+    }
+    if (t.team === 'axis') {
+      const targetZ = activeSec.z - 22;
+      if (t.group.position.z < targetZ) t.group.position.z += 4.2 * dt;
+      else if (t.group.position.z > targetZ + 8) t.group.position.z -= 4.2 * dt;
+
+      const targetPos = (alliedTank.alive && alliedTank.group.position.distanceTo(t.group.position) < 95)
+        ? alliedTank.group.position : player.pos;
+
+      if (t.group.position.distanceTo(targetPos) < 95) {
+        t.turret.lookAt(targetPos.x, t.turret.position.y, targetPos.z);
+        t.fireCooldown -= dt;
+        if (t.fireCooldown <= 0) {
+          t.fireCooldown = 4.2;
+          const muzzle = new THREE.Vector3();
+          t.cannon.getWorldPosition(muzzle);
+          const dir = targetPos.clone().sub(muzzle).normalize();
+          const projMesh = new THREE.Mesh(new THREE.SphereGeometry(0.18), new THREE.MeshBasicMaterial({ color: 0xff4444 }));
+          projMesh.position.copy(muzzle);
+          scene.add(projMesh);
+          projectiles.push({ mesh: projMesh, vel: dir.multiplyScalar(70), team: 'axis', dmg: 140, label: 'PANZER IV', life: 3 });
+        }
+      }
+    }
+  });
+
+  for (let i = projectiles.length - 1; i >= 0; i--) {
+    const p = projectiles[i];
+    p.life -= dt;
+    p.vel.y -= 4.5 * dt;
+    p.mesh.position.addScaledVector(p.vel, dt);
+
+    let hit = p.mesh.position.y <= 0.2 || p.life <= 0;
+    obstacles.forEach(o => {
+      if (p.mesh.position.x > o.minX && p.mesh.position.x < o.maxX &&
+          p.mesh.position.z > o.minZ && p.mesh.position.z < o.maxZ && p.mesh.position.y < 5) hit = true;
+    });
+    tanks.forEach(t => {
+      if (t.alive && t.team !== p.team && p.mesh.position.distanceTo(t.group.position) < 3.2) hit = true;
+    });
+
+    if (hit) {
+      spawnExplosion(p.mesh.position, 6.5, p.dmg, p.team, p.label);
+      scene.remove(p.mesh);
+      projectiles.splice(i, 1);
+    }
+  }
+
+  for (let i = explosions.length - 1; i >= 0; i--) {
+    const ex = explosions[i];
+    ex.life -= dt;
+    const scale = ex.maxRadius * (1 - ex.life / 0.35);
+    ex.mesh.scale.set(scale, scale, scale);
+    ex.mesh.material.opacity = Math.max(0, ex.life / 0.35);
+    if (ex.life <= 0) { scene.remove(ex.mesh); explosions.splice(i, 1); }
+  }
+}
+
+function updateBots(dt) {
+  const activeSec = sectors[getActiveFrontlineIndex()];
+  bots.forEach(bot => {
+    if (!bot.alive) {
+      bot.respawnTimer -= dt;
+      if (bot.respawnTimer <= 0) respawnBot(bot);
+      return;
+    }
+
+    const targetX = bot.strafeOffset * 0.45;
+    const targetZ = activeSec.z + (bot.team === 'allies' ? 5 : -5);
+    const toTarget = new THREE.Vector3(targetX - bot.group.position.x, 0, targetZ - bot.group.position.z);
+
+    if (toTarget.length() > 4) {
+      toTarget.normalize();
+      bot.group.position.addScaledVector(toTarget, 5.2 * dt);
+      bot.group.lookAt(bot.group.position.x + toTarget.x, 0, bot.group.position.z + toTarget.z);
+    }
+
+    bot.shootCooldown -= dt;
+    if (bot.shootCooldown <= 0) {
+      let nearestTarget = null, nearestDist = 65;
+
+      if (bot.team === 'axis' && !player.inTank) {
+        const dPlayer = bot.group.position.distanceTo(player.pos);
+        if (dPlayer < nearestDist) { nearestDist = dPlayer; nearestTarget = { type: 'player', pos: player.pos }; }
+      }
+
+      bots.forEach(other => {
+        if (other.alive && other.team !== bot.team) {
+          const d = bot.group.position.distanceTo(other.group.position);
+          if (d < nearestDist) { nearestDist = d; nearestTarget = { type: 'bot', bot: other, pos: other.group.position }; }
+        }
+      });
+
+      if (nearestTarget) {
+        bot.shootCooldown = 1.4 + Math.random() * 1.4;
+        const start = bot.group.position.clone().add(new THREE.Vector3(0, 1.4, 0));
+        const end = nearestTarget.pos.clone().add(new THREE.Vector3((Math.random()-0.5)*1.5, 1.2, (Math.random()-0.5)*1.5));
+        spawnTracer(start, end, bot.team === 'allies' ? 0xffe484 : 0xff7b7b);
+
+        if (Math.random() < 0.26) {
+          if (nearestTarget.type === 'player') {
+            player.hp -= 22;
+            const flash = document.getElementById('damage-flash');
+            flash.style.opacity = 1; setTimeout(() => flash.style.opacity = 0, 160);
+            if (player.hp <= 0) { addKillfeed(`${bot.id} KILLED YOU`, '#ce6363'); respawnPlayer(); }
+          } else {
+            nearestTarget.bot.hp -= 45;
+            if (nearestTarget.bot.hp <= 0) {
+              nearestTarget.bot.alive = false; nearestTarget.bot.group.visible = false; nearestTarget.bot.respawnTimer = 6;
+            }
+          }
+        }
+      }
+    }
+  });
+}
+
+let lastTime = performance.now();
+
+function animate(now) {
+  requestAnimationFrame(animate);
+  const dt = Math.min((now - lastTime) / 1000, 0.1);
+  lastTime = now;
+
+  if (isLocked) {
+    const spec = getCurrentWeaponSpec();
+    if (player.mouseDown && spec.auto) fireWeapon();
+
+    if (player.inTank) {
+      const t = player.inTank;
+      if (keys['KeyW']) t.group.translateZ(-11 * dt);
+      if (keys['KeyS']) t.group.translateZ(7 * dt);
+      if (keys['KeyA']) t.group.rotation.y += 1.1 * dt;
+      if (keys['KeyD']) t.group.rotation.y -= 1.1 * dt;
+      t.group.position.x = Math.max(-75, Math.min(75, t.group.position.x));
+      t.group.position.z = Math.max(-210, Math.min(210, t.group.position.z));
+
+      t.turret.rotation.y = player.yaw - t.group.rotation.y;
+      camera.position.copy(t.group.position).add(new THREE.Vector3(0, 3.1, 0));
+      camera.rotation.order = 'YXZ';
+      camera.rotation.y = player.yaw;
+      camera.rotation.x = player.pitch;
+    } else {
+      const speed = keys['ShiftLeft'] ? 10.5 : 6.2;
+      const forward = new THREE.Vector3(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
+      const right = new THREE.Vector3(Math.cos(player.yaw), 0, -Math.sin(player.yaw));
+      const move = new THREE.Vector3();
+
+      if (keys['KeyW']) move.add(forward);
+      if (keys['KeyS']) move.sub(forward);
+      if (keys['KeyD']) move.add(right);
+      if (keys['KeyA']) move.sub(right);
+      if (move.length() > 0) move.normalize().multiplyScalar(speed);
+
+      player.pos.x = Math.max(-75, Math.min(75, player.pos.x + move.x * dt));
+      player.pos.z = Math.max(-210, Math.min(210, player.pos.z + move.z * dt));
+
+      if (keys['Space'] && player.onGround) { player.vel.y = 6.5; player.onGround = false; }
+      player.vel.y -= 18 * dt;
+      player.pos.y += player.vel.y * dt;
+      if (player.pos.y <= 1.7) { player.pos.y = 1.7; player.vel.y = 0; player.onGround = true; }
+
+      camera.position.copy(player.pos);
+      camera.rotation.order = 'YXZ';
+      camera.rotation.y = player.yaw;
+      camera.rotation.x = player.pitch;
+
+      const banner = document.getElementById('prompt-banner');
+      banner.style.display = (alliedTank.alive && player.pos.distanceTo(alliedTank.group.position) < 6) ? 'block' : 'none';
+    }
+
+    const targetFov = player.ads ? 45 : 75;
+    camera.fov += (targetFov - camera.fov) * 12 * dt;
+    camera.updateProjectionMatrix();
+
+    gunGroup.position.x += ((player.ads ? 0 : 0.24) - gunGroup.position.x) * 14 * dt;
+    gunGroup.position.y += ((player.ads ? -0.105 : -0.22) - gunGroup.position.y) * 14 * dt;
+    gunGroup.position.z += ((player.ads ? -0.32 : -0.45) - gunGroup.position.z) * 14 * dt;
+    document.getElementById('crosshair').style.opacity = (player.ads && !player.inTank) ? 0 : 1;
+
+    if (player.fireCooldown > 0) player.fireCooldown -= dt;
+    if (player.garrisonCooldown > 0) player.garrisonCooldown -= dt;
+    if (player.artyCooldown > 0) player.artyCooldown -= dt;
+    if (player.hp < 100 && !player.inTank) player.hp = Math.min(100, player.hp + 3 * dt);
+
+    updateTugOfWar(dt);
+    updateTanksAndProjectiles(dt);
+    updateBots(dt);
+
+    document.getElementById('role-label').textContent = player.inTank ? 'VEHICLE: M4 SHERMAN' : `CLASS: ${CLASSES[player.classIdx].name}`;
+    document.getElementById('hp-display').textContent = player.inTank ? `${Math.ceil(player.inTank.hp)} ARMOR` : `${Math.ceil(player.hp)} HP`;
+    document.getElementById('weapon-name').textContent = spec.weapon;
+    document.getElementById('ammo-display').textContent = player.inTank
+      ? (player.fireCooldown > 0 ? 'LOADING HE...' : 'HE READY')
+      : (player.reloading ? 'RELOADING...' : `${player.ammo} / ∞`);
+
+    document.getElementById('ability-status').textContent = player.classIdx === 3
+      ? '[F] TOGGLE BAZOOKA'
+      : (player.garrisonCooldown > 0 ? `[G] GARRISON: ${Math.ceil(player.garrisonCooldown)}s` : '[G] GARRISON: READY');
+    document.getElementById('arty-status').textContent = player.artyCooldown > 0
+      ? `[B] ARTILLERY: ${Math.ceil(player.artyCooldown)}s` : '[B] ARTILLERY: READY';
+  }
+
+  for (let i = tracers.length - 1; i >= 0; i--) {
+    tracers[i].life -= dt;
+    if (tracers[i].life <= 0) { scene.remove(tracers[i].line); tracers.splice(i, 1); }
+  }
+
+  renderer.render(scene, camera);
+}
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+animate(performance.now());
+</script>
+</body>
+</html>
